@@ -1,0 +1,5 @@
+build/
+dist/*.idsig
+.toolchain/
+.gradle/
+local.properties
