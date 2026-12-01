@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.fuckets100.offline"
-    android:versionCode="16"
-    android:versionName="1.2.1">
+    android:versionCode="17"
+    android:versionName="1.3.0">
 
     <!-- 本地读取只需要 Shizuku；云端模式需要访问 e听说 官方接口 -->
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />

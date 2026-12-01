@@ -25,7 +25,16 @@ public final class Recordings {
         for (File f : files) {
             if (f.getName().startsWith(prefix) && f.length() > 1024) return f;
         }
+        Question q = Repo.get().questionAt(homeworkId, index);
+        if (q != null && q.recordFile != null && q.recordFile.isFile() && q.recordFile.length() > 1024) {
+            return q.recordFile;
+        }
         return null;
+    }
+
+    public static void setFile(Context c, String homeworkId, int index, File file) {
+        Question q = Repo.get().questionAt(homeworkId, index);
+        if (q != null) q.recordFile = file;
     }
 
     public static File path(Context c, String homeworkId, int index, String ext) {

@@ -11,7 +11,7 @@
 在此基础上还有：**自动完成**（按官方流程逐题提交云端作业，分数和用时可以自己填）、**逐题录音**
 （录的音频会作为该题作答上传）、**历史作业**（待完成 / 已完成 / 已过期都能翻）和**被顶号自动重登**。
 
-直接安装：`dist/ETS100-answer-offline-1.2.1.apk`（minSdk 26，约 190 KB）。
+直接安装：`dist/ETS100-answer-offline-1.3.0.apk`（minSdk 26，约 190 KB）。
 
 > 仅供个人学习交流。请只用自己账号下的作业，不要用于考试；云端登录可能把官方客户端挤下线（顶号）。
 > 本项目不是 [laststudio/Fuck_ets100](https://github.com/laststudio/Fuck_ets100) 的代码，而是按它文档里的协议
@@ -27,6 +27,8 @@
   逐题打印服务端回执，结果框显示官方回读分和官方明细条数。
 - **逐题录音**：详情页每道题（含朗读大题）都能单独录一段 16 kHz WAV，可试听、删除；
   提交时这道题上传你的录音，没录的题上传静音占位，**上报分数始终按你填的数字**。
+- **合成语音 / 声音克隆**：每道题可以点「克隆我的声音」用一段参考录音做声音克隆，或用免费 TTS 直接合成；
+  顶部还有「合成语音」一键给整卷生成作答音频（见下）。
 - **稳一点的小细节**：token 失效（被顶号）时用 Keystore 加密保存的密码自动重登；
   请求日志可一键复制，方便排查“提交成功但没分”这类问题。
 
@@ -109,6 +111,23 @@ m/homework/info            → 回读官方成绩
 - 只对云端作业可用（需要 `homework_id`）；本地扫描出来的试卷没有作业 id，不能提交。
 - 提交前会弹窗二次确认：成绩会真实记入账号，旧分会被覆盖。
 
+## 语音合成与声音克隆
+
+用的都是 [tts.ai](https://tts.ai) 的接口（`/v1/tts/` 与 `/v1/voice-clone/`），只有这一个第三方域名，
+不经过任何中间服务器：
+
+| 方式 | 需要什么 | 结果 |
+| --- | --- | --- |
+| **免费 TTS**（默认） | 什么都不用 | `kokoro` 等免费模型，英文/中文都行，匿名每天 5000 字符额度 |
+| **声音克隆** | tts.ai 的 API Key + 一段 10–30 秒你的参考录音 | `cosyvoice3` / `chatterbox` 等克隆模型，用你的音色读这道题的答案文本 |
+
+- 入口：答案详情页 → 某题的「录音」→ 弹窗下半部分：填 API Key、选参考录音、
+  「克隆我的声音」或「免费 TTS 合成」；顶部「合成语音」则按当前配置批量处理整卷。
+- 合成/录制的音频都按题号存在 `files/rec/<homeworkId>/<题号>.wav`，自动完成时逐题上传，
+  分数依旧按你填的数字上报。
+- API Key 用 Android Keystore 的 AES-GCM 加密后存本机；参考录音存在 App 私有目录，都不外传。
+- 没有 Key 时也能用免费 TTS——只是音色是固定的真人声，不是你的声音。
+
 ## 与上游仓库的差异
 
 | 上游 | 本项目 |
@@ -139,13 +158,13 @@ m/homework/info            → 回读官方成绩
 `aapt2`、`javac`、`d8`、`zipalign`、`apksigner` 这几个命令。
 
 ```bash
-./build.sh          # 产出 dist/ETS100-answer-offline-1.2.1.apk
+./build.sh          # 产出 dist/ETS100-answer-offline-1.3.0.apk
 ```
 
 脚本流程：`aapt2 compile/link` → `javac`（`-source 8 -bootclasspath android.jar`）→ `d8` →
 `zipalign` → `apksigner`（自签名，密钥在 `keystore.jks`，口令 `ets100offline`）。
 
-直接安装：`dist/ETS100-answer-offline-1.2.1.apk`（minSdk 26）。
+直接安装：`dist/ETS100-answer-offline-1.3.0.apk`（minSdk 26）。
 
 ## 使用步骤
 
