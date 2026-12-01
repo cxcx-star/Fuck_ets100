@@ -47,6 +47,10 @@ public class DetailActivity extends Activity {
     private CloudApi.Homework homework;
     private int questionCursor;
     private WavRecorder activeRecorder;
+    private int activeIndex = -1;
+    private Button activeButton;
+    private TextView activeState;
+    private long recStartAt;
     private LinearLayout content;
     private TextView subtitle;
     private ProgressBar progress;
@@ -105,7 +109,7 @@ public class DetailActivity extends Activity {
                 ttsAll.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        confirmBatchTts();
+                        showTtsDialog();
                     }
                 });
                 top.addView(ttsAll, tlp);
@@ -441,101 +445,220 @@ public class DetailActivity extends Activity {
     // ------------------------------------------------------------ 逐题录音
 
     private View buildRecordRow(final int index) {
-        LinearLayout row = Ui.row(this);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+        LinearLayout wrap = Ui.column(this);
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Ui.dp(this, 8);
-        lp.leftMargin = Ui.dp(this, 30);
-        row.setLayoutParams(lp);
+        wlp.topMargin = Ui.dp(this, 6);
+        wlp.leftMargin = Ui.dp(this, 30);
+        wrap.setLayoutParams(wlp);
 
-        Button btn = Ui.button(this, "录音", getColor(R.color.divider), getColor(R.color.text_primary));
-        btn.setTextSize(11);
-        final TextView state = Ui.text(this, recordStateText(index), 11,
-                getColor(R.color.text_secondary));
-        btn.setOnClickListener(new View.OnClickListener() {
+        LinearLayout row = Ui.row(this);
+        final Button rec = Ui.button(this, "录音", getColor(R.color.divider), getColor(R.color.text_primary));
+        final Button play = Ui.button(this, "试听", getColor(R.color.divider), getColor(R.color.text_primary));
+        final Button del = Ui.button(this, "删除", getColor(R.color.divider), getColor(R.color.text_primary));
+        rec.setTextSize(11);
+        play.setTextSize(11);
+        del.setTextSize(11);
+        final TextView state = Ui.text(this, recordStateText(index), 11, getColor(R.color.text_secondary));
+
+        rec.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                showRecordDialog(index, state);
+                toggleRecording(index, rec, state);
             }
         });
-        row.addView(btn);
-        LinearLayout.LayoutParams slp = Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        slp.leftMargin = Ui.dp(this, 10);
-        row.addView(state, slp);
-        return row;
+        play.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                playRecording(index, state);
+            }
+        });
+        del.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                stopActiveRecording();
+                Recordings.delete(DetailActivity.this, homework.id, index);
+                Recordings.setFile(DetailActivity.this, homework.id, index, null);
+                state.setText(recordStateText(index));
+            }
+        });
+        row.addView(rec);
+        LinearLayout.LayoutParams g1 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        g1.leftMargin = Ui.dp(this, 6);
+        row.addView(play, g1);
+        LinearLayout.LayoutParams g2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        g2.leftMargin = Ui.dp(this, 6);
+        row.addView(del, g2);
+        LinearLayout.LayoutParams g3 = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        g3.leftMargin = Ui.dp(this, 10);
+        row.addView(state, g3);
+        wrap.addView(row);
+
+        // 本题分数（0–5，留空则按整体分数统一分配）
+        LinearLayout scoreRow = Ui.row(this);
+        LinearLayout.LayoutParams srp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srp.topMargin = Ui.dp(this, 4);
+        scoreRow.setLayoutParams(srp);
+        scoreRow.addView(Ui.text(this, "本题分数", 11, getColor(R.color.text_secondary)));
+        final EditText scoreInput = new EditText(this);
+        scoreInput.setHint("按整体");
+        scoreInput.setTextSize(12);
+        scoreInput.setSingleLine(true);
+        scoreInput.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        scoreInput.setTextColor(getColor(R.color.text_primary));
+        scoreInput.setHintTextColor(getColor(R.color.text_secondary));
+        scoreInput.setBackground(Ui.round(this, getColor(R.color.bg), 8, getColor(R.color.divider), 1));
+        scoreInput.setPadding(Ui.dp(this, 8), Ui.dp(this, 2), Ui.dp(this, 8), Ui.dp(this, 2));
+        Question indexed = Repo.get().questionAt(homework.id, index);
+        if (indexed != null && indexed.scoreOverride >= 0) {
+            scoreInput.setText(trim(indexed.scoreOverride));
+        }
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
+                Ui.dp(this, 76), ViewGroup.LayoutParams.WRAP_CONTENT);
+        sp.leftMargin = Ui.dp(this, 8);
+        scoreRow.addView(scoreInput, sp);
+        scoreRow.addView(Ui.text(this, "（0–5，留空=按整体分数）", 11, getColor(R.color.text_secondary)));
+        scoreInput.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+
+            @Override
+            public void afterTextChanged(android.text.Editable e) {
+                Question q = Repo.get().questionAt(homework.id, index);
+                if (q == null) return;
+                String t = e.toString().trim();
+                if (t.isEmpty()) {
+                    q.scoreOverride = -1;
+                    return;
+                }
+                try {
+                    double v = Double.parseDouble(t);
+                    q.scoreOverride = Math.max(0, Math.min(5, v));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        });
+        wrap.addView(scoreRow);
+        return wrap;
+    }
+
+    private static String trim(double v) {
+        if (v == Math.rint(v)) return String.valueOf((long) v);
+        return String.valueOf(v);
     }
 
     private String recordStateText(int index) {
         if (homework == null) return "";
         File f = Recordings.find(this, homework.id, index);
-        if (f == null) return "未设置录音（默认上传静音占位）";
-        return "已录音 " + (f.length() / 1024) + " KB · " + Recordings.extOf(f)
-                + "（提交时作为该题音频上传）";
+        if (f == null) return "未录音（将上传静音占位）";
+        return "已有音频 " + (f.length() / 1024) + " KB";
     }
 
-    private void showRecordDialog(final int index, final TextView stateView) {
-        if (homework == null) return;
+    private void toggleRecording(final int index, final Button btn, final TextView state) {
+        if (activeRecorder != null && activeRecorder.isRecording()) {
+            boolean same = activeIndex == index;
+            stopActiveRecording();
+            if (same) {
+                state.setText(recordStateText(index));
+                return;
+            }
+        }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 9001);
             Toast.makeText(this, "请允许录音权限后再点一次", Toast.LENGTH_SHORT).show();
             return;
         }
-
         final WavRecorder recorder = new WavRecorder();
+        try {
+            Recordings.delete(this, homework.id, index);
+            recorder.start(Recordings.path(this, homework.id, index, "wav"));
+        } catch (Exception e) {
+            Toast.makeText(this, "录音失败：" + e.getMessage(), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        activeRecorder = recorder;
+        activeIndex = index;
+        activeButton = btn;
+        activeState = state;
+        recStartAt = System.currentTimeMillis();
+        btn.setText("停止");
+        state.setText("录音中… 0 秒");
+
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (recorder.isRecording() && activeRecorder == recorder) {
+                    long sec = (System.currentTimeMillis() - recStartAt) / 1000;
+                    state.setText("录音中… " + sec + " 秒");
+                    new Handler(Looper.getMainLooper()).postDelayed(this, 400);
+                }
+            }
+        }, 400);
+    }
+
+    private void stopActiveRecording() {
+        if (activeRecorder == null) return;
+        int index = activeIndex;
+        WavRecorder r = activeRecorder;
+        activeRecorder = null;
+        activeIndex = -1;
+        int sec = r.stop();
+        if (activeButton != null) activeButton.setText("录音");
+        if (activeState != null && homework != null) {
+            activeState.setText(recordStateText(index) + (sec > 0 ? " · " + sec + " 秒" : ""));
+        }
+        activeButton = null;
+        activeState = null;
+        if (homework != null) {
+            File f = Recordings.find(this, homework.id, index);
+            Repo.get().questionAt(homework.id, index);
+            if (f != null) Recordings.setFile(this, homework.id, index, f);
+        }
+    }
+
+    private void playRecording(int index, TextView state) {
+        if (homework == null) return;
+        File f = Recordings.find(this, homework.id, index);
+        if (f == null) {
+            state.setText("还没有音频");
+            return;
+        }
+        try {
+            MediaPlayer player = new MediaPlayer();
+            player.setDataSource(f.getAbsolutePath());
+            player.prepare();
+            player.start();
+            state.setText("正在试听…");
+        } catch (Exception e) {
+            state.setText("试听失败：" + e.getMessage());
+        }
+    }
+
+    // ------------------------------------------------------- 合成语音（整卷）
+
+    private void showTtsDialog() {
+        if (homework == null) return;
+        final SharedPreferences sp = CloneTts.prefs(this);
         LinearLayout box = Ui.column(this);
         box.setPadding(Ui.dp(this, 20), Ui.dp(this, 8), Ui.dp(this, 20), 0);
 
-        final TextView status = Ui.text(this, recordStateText(index) + "\n点“开始录音”录这一题的作答（16kHz WAV）。",
-                12, getColor(R.color.text_secondary));
-        box.addView(status);
-
-        LinearLayout btns = Ui.row(this);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.topMargin = Ui.dp(this, 10);
-        final Button rec = Ui.button(this, "开始录音", getColor(R.color.accent), Color.WHITE);
-        final Button play = Ui.button(this, "试听", getColor(R.color.divider), getColor(R.color.text_primary));
-        final Button del = Ui.button(this, "删除", getColor(R.color.divider), getColor(R.color.text_primary));
-        rec.setTextSize(12);
-        play.setTextSize(12);
-        del.setTextSize(12);
-        btns.addView(rec);
-        LinearLayout.LayoutParams gap1 = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        gap1.leftMargin = Ui.dp(this, 8);
-        btns.addView(play, gap1);
-        LinearLayout.LayoutParams gap2 = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        gap2.leftMargin = Ui.dp(this, 8);
-        btns.addView(del, gap2);
-        box.addView(btns, blp);
-
-        // 合成语音：用你自己的参考录音克隆，或直接用免费 TTS
-        TextView ttsLabel = Ui.text(this, "合成语音（可选：用参考录音克隆，或免费 TTS）", 12,
-                getColor(R.color.text_secondary));
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tlp.topMargin = Ui.dp(this, 14);
-        box.addView(ttsLabel, tlp);
-
-        final SharedPreferences sp = CloneTts.prefs(this);
-        final String ttsText = questionTextForTts(index);
-
-        final TextView apiState = Ui.text(this,
-                CloneTts.apiKey(this).isEmpty() ? "克隆需要 tts.ai API Key（没有就用免费 TTS，也是真人音色）"
-                        : "已设置 API Key，可做声音克隆",
-                11, getColor(R.color.text_secondary));
-        LinearLayout.LayoutParams alp2 = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        alp2.topMargin = Ui.dp(this, 6);
-        box.addView(apiState, alp2);
-
+        box.addView(Ui.text(this, "tts.ai API Key（克隆必填；留空只能用免费 TTS）", 12,
+                getColor(R.color.text_secondary)));
         final EditText keyInput = new EditText(this);
-        keyInput.setHint("tts.ai API Key（可留空）");
         keyInput.setText(CloneTts.apiKey(this));
+        keyInput.setHint("粘贴 API Key");
         keyInput.setTextSize(12);
         keyInput.setSingleLine(true);
         keyInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        keyInput.setTextColor(getColor(R.color.text_primary));
+        keyInput.setHintTextColor(getColor(R.color.text_secondary));
         keyInput.setBackground(Ui.round(this, getColor(R.color.bg), 10, getColor(R.color.divider), 1));
         keyInput.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
         LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(
@@ -543,164 +666,127 @@ public class DetailActivity extends Activity {
         klp.topMargin = Ui.dp(this, 6);
         box.addView(keyInput, klp);
 
-        LinearLayout ttsRow = Ui.row(this);
-        LinearLayout.LayoutParams trlp = new LinearLayout.LayoutParams(
+        final TextView refState = Ui.text(this, refText(), 11, getColor(R.color.text_secondary));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        trlp.topMargin = Ui.dp(this, 8);
-        final Button cloneBtn = Ui.button(this, "克隆我的声音", getColor(R.color.accent), Color.WHITE);
-        final Button freeBtn = Ui.button(this, "免费 TTS 合成", getColor(R.color.divider),
-                getColor(R.color.text_primary));
-        cloneBtn.setTextSize(11);
-        freeBtn.setTextSize(11);
-        ttsRow.addView(cloneBtn);
-        LinearLayout.LayoutParams g3 = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        g3.leftMargin = Ui.dp(this, 8);
-        ttsRow.addView(freeBtn, g3);
-        box.addView(ttsRow, trlp);
+        rlp.topMargin = Ui.dp(this, 10);
+        box.addView(refState, rlp);
 
-        final String[] refName = {sp.getString("ref_file", "")};
-        final TextView refState = Ui.text(this,
-                refName[0].isEmpty() ? "参考录音：未选择（用「选择参考录音」选一段 10–30 秒的你的声音）"
-                        : "参考录音：已选择",
-                11, getColor(R.color.text_secondary));
-        LinearLayout.LayoutParams rslp = new LinearLayout.LayoutParams(
+        Button pick = Ui.button(this, "选择参考录音（10–30 秒）", getColor(R.color.divider),
+                getColor(R.color.text_primary));
+        pick.setTextSize(12);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rslp.topMargin = Ui.dp(this, 8);
-        box.addView(refState, rslp);
+        plp.topMargin = Ui.dp(this, 6);
+        box.addView(pick, plp);
 
-        Button pickRef = Ui.button(this, "选择参考录音（录音文件）", getColor(R.color.divider),
+        final TextView status = Ui.text(this, "", 11, getColor(R.color.text_secondary));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = Ui.dp(this, 10);
+        box.addView(status, slp);
+
+        Button cloneAll = Ui.button(this, "开始克隆（整卷）", getColor(R.color.accent), Color.WHITE);
+        Button freeAll = Ui.button(this, "免费 TTS（整卷）", getColor(R.color.divider),
                 getColor(R.color.text_primary));
-        pickRef.setTextSize(11);
-        LinearLayout.LayoutParams prlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        prlp.topMargin = Ui.dp(this, 6);
-        pickRef.setOnClickListener(new View.OnClickListener() {
+        Button clearAll = Ui.button(this, "全部清除", getColor(R.color.err), Color.WHITE);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = Ui.dp(this, 8);
+        box.addView(cloneAll, blp);
+        LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp2.topMargin = Ui.dp(this, 6);
+        box.addView(freeAll, blp2);
+        LinearLayout.LayoutParams blp3 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp3.topMargin = Ui.dp(this, 6);
+        box.addView(clearAll, blp3);
+
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("合成语音")
+                .setView(box)
+                .setPositiveButton("关闭", null)
+                .create();
+
+        pick.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                pick.addCategory(Intent.CATEGORY_OPENABLE);
-                pick.setType("audio/*");
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("audio/*");
                 try {
-                    startActivityForResult(pick, 9101);
+                    startActivityForResult(intent, 9101);
                 } catch (Exception e) {
                     status.setText("没有可用的文件选择器");
                 }
             }
         });
-        box.addView(pickRef, prlp);
 
-        final String[] pendingName = {refName[0]};
-        final android.content.SharedPreferences.Editor[] pendingEdit = {null};
-
-        cloneBtn.setOnClickListener(new View.OnClickListener() {
+        cloneAll.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 String key = keyInput.getText().toString().trim();
                 CloneTts.setApiKey(DetailActivity.this, key);
-                final String ref = pendingName[0];
                 if (key.isEmpty()) {
-                    status.setText("克隆需要 tts.ai API Key：去 tts.ai 注册（免费额度）后把 Key 粘到上面");
+                    status.setText("克隆需要 tts.ai API Key：去 tts.ai 注册后把它粘到上面");
                     return;
                 }
-                if (ref.isEmpty()) {
+                if (sp.getString("ref_file", "").isEmpty()) {
                     status.setText("先点「选择参考录音」选一段你的声音");
                     return;
                 }
-                runTts(index, status, true, ref, ttsText);
+                runBatchTts(true, status);
             }
         });
 
-        freeBtn.setOnClickListener(new View.OnClickListener() {
+        freeAll.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 CloneTts.setApiKey(DetailActivity.this, keyInput.getText().toString().trim());
-                runTts(index, status, false, pendingName[0], ttsText);
+                runBatchTts(false, status);
             }
         });
 
-        final Handler handler = new Handler(Looper.getMainLooper());
-        final long[] startedAt = {0};
-        final Runnable ticker = new Runnable() {
-            @Override
-            public void run() {
-                if (recorder.isRecording()) {
-                    long sec = (System.currentTimeMillis() - startedAt[0]) / 1000;
-                    status.setText("录音中… " + sec + " 秒（再点“停止”结束）");
-                    handler.postDelayed(this, 300);
-                }
-            }
-        };
-
-        final AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("第 " + (index + 1) + " 题录音")
-                .setView(box)
-                .setPositiveButton("完成", null)
-                .create();
-
-        rec.setOnClickListener(new View.OnClickListener() {
+        clearAll.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (recorder.isRecording()) {
-                    int sec = recorder.stop();
-                    File f = Recordings.find(DetailActivity.this, homework.id, index);
-                    status.setText("已保存" + (f == null ? "" : "（" + (f.length() / 1024) + " KB）")
-                            + "，约 " + sec + " 秒");
-                    rec.setText("重新录音");
-                    stateView.setText(recordStateText(index));
-                } else {
-                    try {
-                        recorder.start(Recordings.path(DetailActivity.this, homework.id, index, "wav"));
-                        startedAt[0] = System.currentTimeMillis();
-                        status.setText("录音中… 0 秒（再点“停止”结束）");
-                        rec.setText("停止");
-                        handler.post(ticker);
-                    } catch (Exception e) {
-                        status.setText("录音失败：" + e.getMessage());
-                    }
-                }
+                new AlertDialog.Builder(DetailActivity.this)
+                        .setTitle("全部清除？")
+                        .setMessage("会删除这份作业所有已录音/已合成的音频，且不能恢复。")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("确认清除", new android.content.DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(android.content.DialogInterface d, int w) {
+                                clearAllAudio();
+                                status.setText("已清除本题卷的全部音频");
+                                refState.setText(refText());
+                            }
+                        })
+                        .show();
             }
         });
 
-        play.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                File f = Recordings.find(DetailActivity.this, homework.id, index);
-                if (f == null) {
-                    status.setText("还没有录音");
-                    return;
-                }
-                try {
-                    MediaPlayer player = new MediaPlayer();
-                    player.setDataSource(f.getAbsolutePath());
-                    player.prepare();
-                    player.start();
-                    status.setText("正在试听…");
-                } catch (Exception e) {
-                    status.setText("试听失败：" + e.getMessage());
-                }
-            }
-        });
-
-        del.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (recorder.isRecording()) recorder.stop();
-                Recordings.delete(DetailActivity.this, homework.id, index);
-                status.setText("已删除，将上传静音占位");
-                rec.setText("开始录音");
-                stateView.setText(recordStateText(index));
-            }
-        });
-
-        dialog.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
-            @Override
-            public void onDismiss(android.content.DialogInterface d) {
-                if (recorder.isRecording()) recorder.stop();
-                stateView.setText(recordStateText(index));
-            }
-        });
         dialog.show();
+    }
+
+    private String refText() {
+        String ref = CloneTts.prefs(this).getString("ref_file", "");
+        return ref.isEmpty() ? "参考录音：未选择" : "参考录音：已选择";
+    }
+
+    private void clearAllAudio() {
+        stopActiveRecording();
+        if (homework == null) return;
+        java.util.List<Question> list = Repo.get().questionsOf(homework.id);
+        for (int i = 0; i < list.size(); i++) {
+            Recordings.delete(this, homework.id, i);
+            list.get(i).recordFile = null;
+        }
+        File dir = Recordings.dir(this, homework.id);
+        File[] files = dir.listFiles();
+        if (files != null) for (File f : files) f.delete();
+        render();
     }
 
     @Override
@@ -709,8 +795,8 @@ public class DetailActivity extends Activity {
         if (requestCode == 9101 && resultCode == RESULT_OK && data != null && data.getData() != null) {
             try {
                 java.io.InputStream in = getContentResolver().openInputStream(data.getData());
-                java.io.File out = new java.io.File(getFilesDir(), "ref_voice.audio");
-                java.io.FileOutputStream fos = new java.io.FileOutputStream(out);
+                File out = new File(getFilesDir(), "ref_voice.audio");
+                FileOutputStream fos = new FileOutputStream(out);
                 byte[] buf = new byte[16384];
                 int n;
                 while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
@@ -724,36 +810,12 @@ public class DetailActivity extends Activity {
         }
     }
 
-    private void confirmBatchTts() {
-        final boolean cloneReady = !CloneTts.apiKey(this).isEmpty()
-                && !CloneTts.prefs(this).getString("ref_file", "").isEmpty();
-        new AlertDialog.Builder(this)
-                .setTitle("为整卷合成作答语音")
-                .setMessage((cloneReady
-                        ? "将用你的参考录音做声音克隆，为每道题生成音频。\n\n"
-                        : "还没有设置 tts.ai Key 或参考录音，将使用免费 TTS（真人音色，但不是你的声音）。\n\n")
-                        + "会覆盖这些题已有的录音；生成的音频在自动完成时作为作答音频上传，分数仍按你填的数字。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("开始", new android.content.DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(android.content.DialogInterface d, int w) {
-                        runBatchTts(cloneReady);
-                    }
-                })
-                .show();
-    }
-
-    private void runBatchTts(final boolean clone) {
-        if (homework == null) return;
+    private void runBatchTts(final boolean clone, final TextView status) {
         final java.util.List<Question> list = Repo.get().questionsOf(homework.id);
         if (list.isEmpty()) {
-            Toast.makeText(this, "还没有题目索引，先返回再进一次", Toast.LENGTH_SHORT).show();
+            status.setText("题目索引为空，返回再进一次");
             return;
         }
-        final ProgressDialog progress = new ProgressDialog(this);
-        progress.setMessage("准备中…");
-        progress.setCancelable(false);
-        progress.show();
         final String ref = CloneTts.prefs(this).getString("ref_file", "");
         final String model = CloneTts.prefs(this).getString("model", "");
         new Thread(new Runnable() {
@@ -767,7 +829,7 @@ public class DetailActivity extends Activity {
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
-                            progress.setMessage("合成中 " + (idx + 1) + "/" + total + "…");
+                            status.setText("合成中 " + (idx + 1) + "/" + total + "…");
                         }
                     });
                     Question q = list.get(i);
@@ -778,8 +840,7 @@ public class DetailActivity extends Activity {
                         File out = clone
                                 ? CloneTts.clone(DetailActivity.this, text, new File(ref),
                                         model.isEmpty() ? "cosyvoice3" : model, zh ? "zh" : "en")
-                                : CloneTts.free(DetailActivity.this, text, model,
-                                        zh ? "zh" : "en", "");
+                                : CloneTts.free(DetailActivity.this, text, model, zh ? "zh" : "en", "");
                         File dst = Recordings.path(DetailActivity.this, homework.id, i, "wav");
                         Recordings.delete(DetailActivity.this, homework.id, i);
                         FileOutputStream fos = new FileOutputStream(dst);
@@ -800,14 +861,8 @@ public class DetailActivity extends Activity {
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
-                        try {
-                            progress.dismiss();
-                        } catch (Exception ignored) {
-                        }
-                        Toast.makeText(DetailActivity.this,
-                                "已合成 " + fOk + "/" + list.size() + " 题"
-                                        + (fErr == null ? "" : "，最后一条错误：" + fErr),
-                                Toast.LENGTH_LONG).show();
+                        status.setText("已生成 " + fOk + "/" + list.size() + " 题"
+                                + (fErr == null ? "" : "；最后错误：" + fErr));
                         render();
                     }
                 });
@@ -815,56 +870,10 @@ public class DetailActivity extends Activity {
         }, "batch-tts").start();
     }
 
-    private String questionTextForTts(int index) {
-        Question q = Repo.get().questionAt(homework == null ? "" : homework.id, index);
-        if (q != null) {
-            String t = q.ttsText();
-            if (t != null && !t.trim().isEmpty()) return t.trim();
-        }
-        return "Hello.";
-    }
-
-    private void runTts(final int index, final TextView status, final boolean clone,
-                        final String refPath, final String text) {
-        status.setText(clone ? "正在克隆合成…" : "正在合成…");
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                String msg;
-                try {
-                    File out;
-                    if (clone) {
-                        out = CloneTts.clone(DetailActivity.this, text, new File(refPath),
-                                CloneTts.prefs(DetailActivity.this).getString("model", "cosyvoice3"),
-                                Parser.containsChinese(text) ? "zh" : "en");
-                    } else {
-                        out = CloneTts.free(DetailActivity.this, text,
-                                CloneTts.prefs(DetailActivity.this).getString("model", ""),
-                                Parser.containsChinese(text) ? "zh" : "en", "");
-                    }
-                    File dst = Recordings.path(DetailActivity.this, homework.id, index, "wav");
-                    Recordings.delete(DetailActivity.this, homework.id, index);
-                    FileOutputStream fos = new FileOutputStream(dst);
-                    java.io.FileInputStream in = new java.io.FileInputStream(out);
-                    byte[] buf = new byte[16384];
-                    int n;
-                    while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
-                    in.close();
-                    fos.close();
-                    Recordings.setFile(DetailActivity.this, homework.id, index, dst);
-                    msg = "已生成（" + (dst.length() / 1024) + " KB），提交时作为该题音频";
-                } catch (Exception e) {
-                    msg = "失败：" + e.getMessage();
-                }
-                final String f = msg;
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        status.setText(f);
-                    }
-                });
-            }
-        }, "tts").start();
+    @Override
+    protected void onDestroy() {
+        stopActiveRecording();
+        super.onDestroy();
     }
 
     private void copyAllAnswers() {

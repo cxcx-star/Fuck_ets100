@@ -235,6 +235,28 @@ public final class AutoComplete {
             CloudApi.log("逐题递增 entity 模式：base=" + base + " 共 " + questions.size() + " 条（order 统一为 1）");
         }
 
+        // 逐题分数：用户在某题上填了分数就用它，否则用整体分数统一分配的 ISE
+        double[] iseByQuestion = new double[questions.size()];
+        boolean anyOverride = false;
+        double sumIse = 0;
+        for (int i = 0; i < questions.size(); i++) {
+            double ise = isePerQuestion;
+            Question src = Repo.get().questionAt(homework.id, i);
+            if (src != null && src.scoreOverride >= 0) {
+                ise = Math.max(0, Math.min(5, src.scoreOverride));
+                anyOverride = true;
+            }
+            iseByQuestion[i] = ise;
+            sumIse += ise;
+        }
+        if (anyOverride && !questions.isEmpty()) {
+            double avgIse = sumIse / questions.size();
+            rate = Math.max(0.0, Math.min(1.0, avgIse / 5.0));
+            targetScore = Math.round(paperTotal * rate * 100.0) / 100.0;
+            CloudApi.log("逐题分数覆盖生效：平均 ISE=" + AutoScore.fmt2(avgIse)
+                    + " → 目标分 " + AutoScore.fmt2(targetScore));
+        }
+
         int emptyEntity = 0;
         for (Q q : questions) {
             if (q.entityId == null || q.entityId.isEmpty()) emptyEntity++;
@@ -285,8 +307,8 @@ public final class AutoComplete {
                     + (q.text.isEmpty() ? q.category : cut(q.text, 18)), 10 + 70 * i / questions.size());
             useTime += questionTimes[i];
 
-            // 评分档案：按用户设定的得分率缩放
-            double ise = isePerQuestion;
+            // 评分档案：逐题覆盖优先，否则按整体分数缩放
+            double ise = iseByQuestion[i];
             AutoScore.Profile profile = AutoScore.profileForIse(ise);
             String detail = AutoScore.buildScoreDetail(profile,
                     q.isChoose ? "choose" : q.category, q.isChoose ? q.choose : "");

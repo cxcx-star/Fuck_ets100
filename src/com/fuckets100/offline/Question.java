@@ -19,6 +19,8 @@ public final class Question {
     public String note = "";
     /** 逐题合成/录制的音频（提交时作为作答音频上传）。 */
     public java.io.File recordFile;
+    /** 逐题分数（0–5 ISE），<0 表示不单独设置，按整体分数统一分配。 */
+    public double scoreOverride = -1;
 
     public String primaryAnswer() {
         return answers.isEmpty() ? "" : answers.get(0);

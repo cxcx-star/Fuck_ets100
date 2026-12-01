@@ -2,7 +2,7 @@ package com.fuckets100.offline;
 
 /** 版本与诊断信息。 */
 public final class BuildInfo {
-    public static final String VERSION = "1.3.0";
+    public static final String VERSION = "1.4.0";
 
     private BuildInfo() {}
 

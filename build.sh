@@ -28,7 +28,7 @@ DEXDIR="$BUILD/dex"
 OUT="$HERE/dist"
 APK_UNSIGNED="$BUILD/app-unsigned.apk"
 APK_ALIGNED="$BUILD/app-aligned.apk"
-APK_FINAL="$OUT/ETS100-answer-offline-1.3.0.apk"
+APK_FINAL="$OUT/ETS100-answer-offline-1.4.0.apk"
 KEYSTORE="$HERE/keystore.jks"
 KS_PASS="ets100offline"
 KEY_ALIAS="ets100"
@@ -47,8 +47,8 @@ run_tc "$AAPT2" link \
   --java "$GEN" \
   --min-sdk-version 26 \
   --target-sdk-version 34 \
-  --version-code 17 \
-  --version-name 1.3.0 \
+  --version-code 18 \
+  --version-name 1.4.0 \
   -R "$BUILD/res.zip" \
   --auto-add-overlay
 

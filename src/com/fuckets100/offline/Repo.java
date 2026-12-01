@@ -33,10 +33,14 @@ public final class Repo {
         java.util.List<Question> list = new java.util.ArrayList<>();
         for (Section s : paper.sections) {
             if (s.questions.isEmpty()) {
-                Question q = new Question();
-                q.text = "";
-                q.original = s.original == null ? "" : s.original;
-                list.add(q);
+                // 与 AutoComplete.flatten 完全对齐：只有“有原文且拿到 entity”的朗读大题才占一个题号
+                if (s.original != null && !s.original.isEmpty()
+                        && s.entityId != null && !s.entityId.isEmpty()) {
+                    Question q = new Question();
+                    q.text = "";
+                    q.original = s.original;
+                    list.add(q);
+                }
             } else {
                 list.addAll(s.questions);
             }
